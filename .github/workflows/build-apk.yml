@@ -1,4 +1,4 @@
-name: Android APK Derle (3D Stüdyo TR)
+name: Android APK Derle (3D Stüdyo)
 
 on:
   push:
@@ -34,12 +34,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Bağımlılıkları Yükle ve Çevrimdışı 3D Motorunu Paketle
+      - name: Bağımlılıkları Yükle ve 3D Varlıkları Paketle
         run: |
           npm install
           npm run bundle-libs
 
-      - name: Capacitor Android Projesini Oluştur ve Eşitle
+      - name: Capacitor Android Projesini Eşitle
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -49,61 +49,66 @@ jobs:
       - name: Android Sürümünü Otomatik Ayarla
         run: |
           APP_VER=$(node -p "require('./package.json').version")
-          BUILD_NUM=${{ github.run_number }}
+          BUILD_NUM=$((100 + ${{ github.run_number }}))
           GRADLE="android/app/build.gradle"
           sed -i "s/versionCode .*/versionCode ${BUILD_NUM}/" "$GRADLE"
           sed -i "s/versionName .*/versionName \"${APP_VER}\"/" "$GRADLE"
-          echo "Ayarlanan Android Surumu: ${APP_VER} (Kod: ${BUILD_NUM})"
+          echo "Surum: ${APP_VER} | versionCode: ${BUILD_NUM}"
 
-      - name: Android Donanım Hızlandırmasını Doğrula
+      - name: Donanım Hızlandırma ve Bellek İzni Ekle
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android:hardwareAccelerated" "$MANIFEST"; then
             sed -i 's/<application/<application android:hardwareAccelerated="true"/' "$MANIFEST"
           fi
+          if ! grep -q "android:largeHeap" "$MANIFEST"; then
+            sed -i 's/<application/<application android:largeHeap="true"/' "$MANIFEST"
+          fi
 
-      - name: Sabit İmzalı Android APK Derle
+      - name: Sabit İmzalı Release APK Derle ve Doğrula
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           mkdir -p release-out
           chmod +x android/gradlew
+          BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
 
-          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
-            echo "Sabit Keystore algilandi — Imzali Release APK derleniyor..."
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/release.jks"
-            keytool -list -keystore "$GITHUB_WORKSPACE/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null
-            echo "Keystore dogrulandi!"
-
-            (cd android && ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/release.jks" \
-              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="studyo3d" \
-              -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD" \
-              --no-daemon)
-
-            if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
-              cp android/app/build/outputs/apk/release/app-release.apk release-out/3D-Studyo-TR.apk
-            elif [ -f "android/app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
-              BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
-              "$BT_DIR/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk release-out/aligned.apk
-              "$BT_DIR/apksigner" sign --ks "$GITHUB_WORKSPACE/release.jks" --ks-key-alias "studyo3d" --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" --out release-out/3D-Studyo-TR.apk release-out/aligned.apk
-              rm -f release-out/aligned.apk
-            else
-              echo "HATA: Release APK olusturulamadi!"
-              exit 1
-            fi
-
-            rm -f "$GITHUB_WORKSPACE/release.jks"
-            echo "BASARILI: Sabit imzali APK hazir."
-          else
-            echo "UYARI: KEYSTORE_BASE64 veya KEYSTORE_PASSWORD bulunamadi, gecici Debug APK derleniyor..."
-            (cd android && ./gradlew assembleDebug --no-daemon)
-            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/3D-Studyo-TR.apk
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "HATA: KEYSTORE_BASE64 veya KEYSTORE_PASSWORD secret tanimli degil!"
+            exit 1
           fi
 
-      - name: APK Dosyasını İndirmeye Sun
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/release.jks"
+          keytool -list -keystore "$GITHUB_WORKSPACE/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null
+          echo "Keystore dogrulandi!"
+
+          (cd android && ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/release.jks" \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="studyo3d" \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD" \
+            --no-daemon)
+
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-out/3D-Studyo-TR.apk
+          else
+            "$BT_DIR/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk release-out/aligned.apk
+            "$BT_DIR/apksigner" sign \
+              --ks "$GITHUB_WORKSPACE/release.jks" \
+              --ks-key-alias "studyo3d" \
+              --ks-pass "pass:$KEYSTORE_PASSWORD" \
+              --key-pass "pass:$KEYSTORE_PASSWORD" \
+              --out release-out/3D-Studyo-TR.apk \
+              release-out/aligned.apk
+            rm -f release-out/aligned.apk
+          fi
+
+          "$BT_DIR/apksigner" verify --verbose release-out/3D-Studyo-TR.apk
+          rm -f "$GITHUB_WORKSPACE/release.jks"
+          echo "BASARILI: Sabit imzali APK hazir."
+
+      - name: İmzalı APK Dosyasını Yayınla
         uses: actions/upload-artifact@v4
         with:
           name: 3D-Studyo-TR-APK
