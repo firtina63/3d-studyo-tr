@@ -2,6 +2,7 @@ name: Android APK Derle (3D Stüdyo TR)
 
 on:
   push:
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
@@ -9,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Depo Dosyalarını İndir
+      - name: Depo Kodlarını İndir
         uses: actions/checkout@v4
 
       - name: ZIP Arşivini Otomatik Aç
@@ -27,32 +28,41 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Java 17 Kur
+      - name: Java 17 (Temurin) Kur
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Bağımlılıkları Yükle ve 3D Motorunu Paketle
+      - name: Bağımlılıkları Yükle ve Çevrimdışı 3D Motorunu Paketle
         run: |
           npm install
           npm run bundle-libs
 
-      - name: Capacitor Android Projesini Hazırla
+      - name: Capacitor Android Projesini Oluştur ve Eşitle
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
 
-      - name: Donanım Hızlandırmasını Aç
+      - name: Android Sürümünü Otomatik Ayarla
+        run: |
+          APP_VER=$(node -p "require('./package.json').version")
+          BUILD_NUM=${{ github.run_number }}
+          GRADLE="android/app/build.gradle"
+          sed -i "s/versionCode .*/versionCode ${BUILD_NUM}/" "$GRADLE"
+          sed -i "s/versionName .*/versionName \"${APP_VER}\"/" "$GRADLE"
+          echo "Ayarlanan Android Surumu: ${APP_VER} (Kod: ${BUILD_NUM})"
+
+      - name: Android Donanım Hızlandırmasını Doğrula
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android:hardwareAccelerated" "$MANIFEST"; then
             sed -i 's/<application/<application android:hardwareAccelerated="true"/' "$MANIFEST"
           fi
 
-      - name: Android APK Derle
+      - name: Android APK Derle (Gradle)
         working-directory: android
         run: |
           chmod +x gradlew
@@ -69,4 +79,3 @@ jobs:
           name: 3D-Studyo-TR-APK
           path: release-out/3D-Studyo-TR.apk
           retention-days: 30
-          
