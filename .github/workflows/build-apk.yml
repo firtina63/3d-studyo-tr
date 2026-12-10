@@ -62,16 +62,46 @@ jobs:
             sed -i 's/<application/<application android:hardwareAccelerated="true"/' "$MANIFEST"
           fi
 
-      - name: Android APK Derle (Gradle)
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-
-      - name: APK Dosyasını Hazırla
+      - name: Sabit İmzalı Android APK Derle
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           mkdir -p release-out
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-out/3D-Studyo-TR.apk
+          chmod +x android/gradlew
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            echo "Sabit Keystore algilandi — Imzali Release APK derleniyor..."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$GITHUB_WORKSPACE/release.jks"
+            keytool -list -keystore "$GITHUB_WORKSPACE/release.jks" -storepass "$KEYSTORE_PASSWORD" >/dev/null
+            echo "Keystore dogrulandi!"
+
+            (cd android && ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/release.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="studyo3d" \
+              -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD" \
+              --no-daemon)
+
+            if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+              cp android/app/build/outputs/apk/release/app-release.apk release-out/3D-Studyo-TR.apk
+            elif [ -f "android/app/build/outputs/apk/release/app-release-unsigned.apk" ]; then
+              BT_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+              "$BT_DIR/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk release-out/aligned.apk
+              "$BT_DIR/apksigner" sign --ks "$GITHUB_WORKSPACE/release.jks" --ks-key-alias "studyo3d" --ks-pass "pass:$KEYSTORE_PASSWORD" --key-pass "pass:$KEYSTORE_PASSWORD" --out release-out/3D-Studyo-TR.apk release-out/aligned.apk
+              rm -f release-out/aligned.apk
+            else
+              echo "HATA: Release APK olusturulamadi!"
+              exit 1
+            fi
+
+            rm -f "$GITHUB_WORKSPACE/release.jks"
+            echo "BASARILI: Sabit imzali APK hazir."
+          else
+            echo "UYARI: KEYSTORE_BASE64 veya KEYSTORE_PASSWORD bulunamadi, gecici Debug APK derleniyor..."
+            (cd android && ./gradlew assembleDebug --no-daemon)
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/3D-Studyo-TR.apk
+          fi
 
       - name: APK Dosyasını İndirmeye Sun
         uses: actions/upload-artifact@v4
